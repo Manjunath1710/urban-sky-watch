@@ -1,0 +1,75 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Observer account profile with role validation.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Firebase Auth UID" },
+        "email": { "type": "string", "format": "email", "description": "Email address" },
+        "displayName": { "type": "string", "maxLength": 100, "description": "Observer display name" },
+        "photoURL": { "type": "string", "description": "Profile picture URL" },
+        "role": { "type": "string", "enum": ["observer", "admin"], "description": "Access control role" },
+        "createdAt": { "type": "string", "description": "Creation timestamp" },
+        "updatedAt": { "type": "string", "description": "Last update timestamp" },
+        "lastSeenAt": { "type": "string", "description": "Last activity timestamp" }
+      },
+      "required": ["uid", "email", "role"]
+    },
+    "Observation": {
+      "title": "Observation",
+      "description": "Urban night sky light pollution and celestial observation record.",
+      "type": "object",
+      "properties": {
+        "authorId": { "type": "string", "description": "UID of the observer who recorded this observation" },
+        "authorName": { "type": "string", "maxLength": 100, "description": "Observer display name" },
+        "authorEmail": { "type": "string", "format": "email", "description": "Observer email" },
+        "title": { "type": "string", "maxLength": 200, "description": "Title or headline of the observation" },
+        "city": { "type": "string", "maxLength": 100, "description": "City in India where observation occurred" },
+        "state": { "type": "string", "maxLength": 100, "description": "State / territory" },
+        "bortleScale": { "type": "integer", "description": "Bortle dark-sky scale rating from 1 to 9" },
+        "observedAt": { "type": "string", "description": "ISO timestamp when the observation occurred" },
+        "cloudCover": { "type": "string", "maxLength": 100, "description": "Cloud coverage conditions" },
+        "limitingMagnitude": { "type": "number", "description": "Naked-eye limiting magnitude (NELM)" },
+        "equipment": { "type": "string", "maxLength": 200, "description": "Observational equipment used" },
+        "notes": { "type": "string", "maxLength": 2000, "description": "Observer notes and field remarks" },
+        "status": {
+          "type": "string",
+          "enum": ["draft", "pending", "approved", "rejected"],
+          "description": "Moderation and publication state"
+        },
+        "rejectionReason": { "type": "string", "maxLength": 500, "description": "Admin review feedback if rejected" },
+        "reviewedAt": { "type": "string", "description": "Review timestamp" },
+        "reviewedBy": { "type": "string", "description": "Admin UID who moderated this submission" },
+        "createdAt": { "type": "string", "description": "Timestamp when record was created" },
+        "updatedAt": { "type": "string", "description": "Timestamp when record was last modified" }
+      },
+      "required": ["authorId", "status"]
+    },
+    "Admin": {
+      "title": "Admin",
+      "description": "System administrator designation record.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Administrator UID" },
+        "email": { "type": "string", "format": "email", "description": "Administrator email" },
+        "addedAt": { "type": "string", "description": "Timestamp when admin privilege was assigned" }
+      },
+      "required": ["uid"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "User",
+      "description": "User account profiles."
+    },
+    "/observations/{observationId}": {
+      "schema": "Observation",
+      "description": "Night sky observations and light pollution records."
+    },
+    "/admins/{adminId}": {
+      "schema": "Admin",
+      "description": "Verified administrators."
+    }
+  }
+}

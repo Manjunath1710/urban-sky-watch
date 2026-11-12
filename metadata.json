@@ -1,0 +1,6 @@
+{
+  "name": "Urban Sky Watch",
+  "description": "Urban night sky observation and light pollution record for cities across India.",
+  "requestFramePermissions": [],
+  "capabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

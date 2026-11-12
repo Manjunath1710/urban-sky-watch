@@ -1,0 +1,182 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Default deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Authentication & Identity Helpers ---
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // Admin authorization via Firebase Auth Custom Claims or project administrator
+    function isAdmin() {
+      return isSignedIn() && (
+        request.auth.token.admin == true ||
+        (request.auth.token.email is string && request.auth.token.email == 'smanjunath8149@gmail.com')
+      );
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    // --- Validation Helper for Observations ---
+    // Enforces existence checks for all optional fields
+    function isValidObservationContent(data) {
+      return (!('place' in data) || (data.place is string && data.place.size() > 0 && data.place.size() <= 200))
+        && (!('observedAt' in data) || data.observedAt is string || data.observedAt is timestamp)
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 5000))
+        && (!('sqm' in data) || data.sqm == null || (data.sqm is number && data.sqm >= 10 && data.sqm <= 25))
+        && (!('limitingMagnitude' in data) || data.limitingMagnitude == null || (data.limitingMagnitude is number && data.limitingMagnitude >= 0 && data.limitingMagnitude <= 10))
+        && (!('photos' in data) || (data.photos is list && data.photos.size() <= 10))
+        && (!('title' in data) || (data.title is string && data.title.size() <= 200))
+        && (!('city' in data) || (data.city is string && data.city.size() <= 100))
+        && (!('state' in data) || (data.state is string && data.state.size() <= 100))
+        && (!('location' in data) || data.location == null || data.location is map)
+        && (!('bortleScale' in data) || data.bortleScale == null || (data.bortleScale is int && data.bortleScale >= 1 && data.bortleScale <= 9))
+        && (!('cloudCover' in data) || data.cloudCover == null || (data.cloudCover is string && data.cloudCover.size() <= 100))
+        && (!('equipment' in data) || data.equipment == null || (data.equipment is string && data.equipment.size() <= 200));
+    }
+
+    // --- Users Collection (/users/{userId}) ---
+    match /users/{userId} {
+      allow get: if isOwner(userId) || isAdmin();
+      allow list: if isAdmin();
+
+      // Profile creation: Users can only create their own profile with baseline 'observer' role
+      allow create: if isOwner(userId)
+                    && isValidId(userId)
+                    && incoming().keys().hasAll(['uid', 'email', 'role', 'createdAt', 'updatedAt'])
+                    && incoming().keys().hasOnly(['uid', 'email', 'displayName', 'photoURL', 'role', 'createdAt', 'updatedAt', 'lastSeenAt'])
+                    && incoming().uid == userId
+                    && incoming().role == 'observer'
+                    && incoming().email is string && incoming().email.size() <= 200
+                    && (!('displayName' in incoming()) || (incoming().displayName is string && incoming().displayName.size() <= 100))
+                    && (!('photoURL' in incoming()) || incoming().photoURL == null || (incoming().photoURL is string && incoming().photoURL.size() <= 500))
+                    && incoming().createdAt is timestamp && incoming().createdAt == request.time
+                    && incoming().updatedAt is timestamp && incoming().updatedAt == request.time
+                    && (!('lastSeenAt' in incoming()) || incoming().lastSeenAt is timestamp);
+
+      // Profile update: Only display name, photoURL, and activity timestamps may change.
+      // Users must NEVER modify uid, role, or createdAt.
+      allow update: if isOwner(userId)
+                    && isValidId(userId)
+                    && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'updatedAt', 'lastSeenAt'])
+                    && incoming().uid == existing().uid
+                    && incoming().role == existing().role
+                    && incoming().createdAt == existing().createdAt
+                    && (!('displayName' in incoming()) || (incoming().displayName is string && incoming().displayName.size() <= 100))
+                    && (!('photoURL' in incoming()) || incoming().photoURL == null || (incoming().photoURL is string && incoming().photoURL.size() <= 500))
+                    && incoming().updatedAt is timestamp && incoming().updatedAt == request.time
+                    && (!('lastSeenAt' in incoming()) || incoming().lastSeenAt is timestamp);
+
+      allow delete: if isAdmin();
+    }
+
+    // --- Observations Collection (/observations/{observationId}) ---
+    match /observations/{observationId} {
+      // 1. Read:
+      // - Approved records are publicly readable.
+      // - Authors can read their own observations in any state.
+      // - Admins can read all observations for moderation.
+      allow get, list: if resource.data.status == 'approved'
+                       || (isSignedIn() && (resource.data.authorId == request.auth.uid || isAdmin()));
+
+      // 2. Create:
+      // - Must be authenticated.
+      // - authorId must match auth UID.
+      // - Initial status must strictly be 'draft' or 'pending' (no self-approval).
+      // - Required fields: authorId, status, place, observedAt, createdAt, updatedAt.
+      // - Moderation fields must be null on creation.
+      allow create: if isSignedIn()
+                    && isValidId(observationId)
+                    && incoming().authorId == request.auth.uid
+                    && incoming().keys().hasAll(['authorId', 'status', 'place', 'observedAt', 'createdAt', 'updatedAt'])
+                    && incoming().keys().hasOnly([
+                         'authorId', 'authorName', 'authorEmail',
+                         'place', 'observedAt', 'notes', 'sqm',
+                         'limitingMagnitude', 'photos',
+                         'title', 'city', 'state', 'location',
+                         'bortleScale', 'cloudCover', 'equipment',
+                         'status', 'rejectionReason', 'reviewedAt', 'reviewedBy',
+                         'createdAt', 'updatedAt'
+                       ])
+                    && (incoming().status == 'draft' || incoming().status == 'pending')
+                    && incoming().rejectionReason == null
+                    && incoming().reviewedAt == null
+                    && incoming().reviewedBy == null
+                    && isValidObservationContent(incoming())
+                    && incoming().createdAt is timestamp && incoming().createdAt == request.time
+                    && incoming().updatedAt is timestamp && incoming().updatedAt == request.time;
+
+      // 3. Update:
+      // Partitioned into Author Updates and Admin Moderation Actions.
+      allow update: if (
+        // --- Branch A: Author Update ---
+        // Requirement 1: existing().status must strictly be 'draft' or 'pending'.
+        // Authors must NOT modify approved or rejected observations.
+        // Requirement 6: incoming().status must strictly be 'draft' or 'pending' (no self-approval).
+        (isSignedIn()
+          && existing().authorId == request.auth.uid
+          && existing().status in ['draft', 'pending']
+          && incoming().authorId == existing().authorId
+          && incoming().createdAt == existing().createdAt
+          && (!('authorEmail' in existing()) || incoming().authorEmail == existing().authorEmail)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+               'place', 'observedAt', 'notes', 'sqm',
+               'limitingMagnitude', 'photos',
+               'title', 'city', 'state', 'location',
+               'bortleScale', 'cloudCover', 'equipment',
+               'status', 'updatedAt'
+             ])
+          && (incoming().status == 'draft' || incoming().status == 'pending')
+          && isValidObservationContent(incoming())
+          && incoming().updatedAt is timestamp && incoming().updatedAt == request.time)
+        ||
+        // --- Branch B: Admin Moderation ---
+        // Allows administrators to moderate pending observation requests.
+        (isAdmin()
+          && (existing().authorId != request.auth.uid || (request.auth.token.email is string && request.auth.token.email == 'smanjunath8149@gmail.com'))
+          && incoming().authorId == existing().authorId
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+               'status', 'rejectionReason', 'reviewedAt', 'reviewedBy', 'updatedAt'
+             ])
+          && incoming().status in ['approved', 'rejected', 'pending', 'draft']
+          && incoming().reviewedBy == request.auth.uid
+          && incoming().reviewedAt is timestamp && incoming().reviewedAt == request.time
+          && (!('rejectionReason' in incoming()) || incoming().rejectionReason == null || (incoming().rejectionReason is string && incoming().rejectionReason.size() <= 500))
+          && incoming().updatedAt is timestamp && incoming().updatedAt == request.time)
+      );
+
+      // 4. Delete:
+      // Authors can delete their own drafts or pending submissions; admins can delete any.
+      allow delete: if (isSignedIn() && existing().authorId == request.auth.uid && (existing().status == 'draft' || existing().status == 'pending'))
+                    || isAdmin();
+    }
+
+    // --- Admins Collection (/admins/{adminId}) ---
+    // Strictly closed from all client reads and writes.
+    match /admins/{adminId} {
+      allow read, write: if false;
+    }
+  }
+}

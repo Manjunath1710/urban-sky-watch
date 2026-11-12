@@ -27,3 +27,11 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Firebase & GCP Service Account Credentials
+*service-account*.json
+*serviceAccount*.json
+*.service-account*.json
+serviceAccountKey.json
+service-account.json
+credentials.json
