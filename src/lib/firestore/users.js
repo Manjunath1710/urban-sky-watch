@@ -24,37 +24,32 @@ export async function getUserProfile(uid) {
  * @param {string} defaultDisplayName
  * @returns {Promise<object>}
  */
-const ADMIN_EMAILS = ['smanjunath8149@gmail.com']
-
 export async function syncUserProfile(firebaseUser, defaultDisplayName = '') {
   if (!firebaseUser?.uid) return null
   const userDocRef = doc(db, COLLECTIONS.USERS, firebaseUser.uid)
-
-  const isAdminEmail =
-    firebaseUser.email && ADMIN_EMAILS.includes(firebaseUser.email.trim().toLowerCase())
-  const initialRole = isAdminEmail ? USER_ROLES.ADMIN : USER_ROLES.OBSERVER
 
   try {
     const snap = await getDoc(userDocRef)
 
     if (snap.exists()) {
       const existing = snap.data()
-      // Keep existing role and createdAt; update lastSeen
+      // Keep existing role and createdAt; update lastSeenAt and updatedAt
       const updates = {
+        updatedAt: serverTimestamp(),
         lastSeenAt: serverTimestamp(),
       }
       if (!existing.displayName && (defaultDisplayName || firebaseUser.displayName)) {
-        updates.displayName = defaultDisplayName || firebaseUser.displayName
+        updates.displayName = (defaultDisplayName || firebaseUser.displayName).trim()
       }
       if (!existing.photoURL && firebaseUser.photoURL) {
         updates.photoURL = firebaseUser.photoURL
       }
 
       await updateDoc(userDocRef, updates)
-      return { id: snap.id, ...existing, ...updates, role: isAdminEmail ? USER_ROLES.ADMIN : existing.role }
+      return { id: snap.id, ...existing, ...updates }
     }
 
-    // First time registration: create document
+    // First time registration: create document with baseline 'observer' role
     const newProfile = {
       uid: firebaseUser.uid,
       email: firebaseUser.email || '',
@@ -63,7 +58,7 @@ export async function syncUserProfile(firebaseUser, defaultDisplayName = '') {
         firebaseUser.displayName ||
         (firebaseUser.email ? firebaseUser.email.split('@')[0] : 'Observer'),
       photoURL: firebaseUser.photoURL || null,
-      role: initialRole,
+      role: USER_ROLES.OBSERVER,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
       lastSeenAt: serverTimestamp(),
@@ -81,7 +76,7 @@ export async function syncUserProfile(firebaseUser, defaultDisplayName = '') {
         defaultDisplayName.trim() ||
         firebaseUser.displayName ||
         (firebaseUser.email ? firebaseUser.email.split('@')[0] : 'Observer'),
-      role: initialRole,
+      role: USER_ROLES.OBSERVER,
     }
   }
 }

@@ -17,21 +17,12 @@ function MapResizeController() {
   }, [map])
   return null
 }
+import { getBortleColor } from '../../lib/bortle.js'
 import { subscribeToApprovedObservations } from '../../lib/firestore/index.js'
 import {
-  CITY_COORDINATES,
   fetchCurrentWeather,
   resolveLocationCoordinates,
 } from '../../lib/weather/openMeteo.js'
-
-function getBortleColor(bortle) {
-  if (!bortle) return '#93a0b4'
-  if (bortle <= 2) return '#38bdf8' // Deep dark blue / cyan
-  if (bortle <= 4) return '#34d399' // Rural / green
-  if (bortle <= 6) return '#fbbf24' // Suburban / yellow
-  if (bortle <= 7) return '#f97316' // Orange
-  return '#ef4444' // Heavy city glow / red
-}
 
 function createBortleDivIcon(bortle, isSelected) {
   const color = getBortleColor(bortle)
@@ -58,6 +49,7 @@ function createBortleDivIcon(bortle, isSelected) {
 export function MapPage() {
   const [observations, setObservations] = useState([])
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
   const [selectedBortle, setSelectedBortle] = useState('all')
   const [selectedCity, setSelectedCity] = useState('all')
   const [activeSite, setActiveSite] = useState(null)
@@ -80,10 +72,12 @@ export function MapPage() {
       (docs) => {
         setObservations(docs)
         setActiveSite((prev) => (prev ? docs.find((d) => d.id === prev.id) || null : null))
+        setLoadError('')
         setLoading(false)
       },
       (err) => {
         console.error('Error in real-time observation sites subscription:', err)
+        setLoadError(err?.message || 'Unable to load approved observation sites.')
         setLoading(false)
       },
       { limitCount: 200 },
@@ -153,22 +147,14 @@ export function MapPage() {
   // Derive geographical coordinates for observations
   const mappableSites = useMemo(() => {
     return observations.map((obs) => {
-      let lat = obs.location?.latitude ? Number(obs.location.latitude) : null
-      let lng = obs.location?.longitude ? Number(obs.location.longitude) : null
-
-      if (!lat || !lng) {
-        const cityKey = (obs.city || obs.place || '').toLowerCase().trim()
-        const fallback = CITY_COORDINATES[cityKey]
-        if (fallback) {
-          lat = fallback.lat
-          lng = fallback.lng
-        }
-      }
+      const resolved = resolveLocationCoordinates(obs.location, obs.city, obs.place)
+      const lat = resolved ? resolved.lat : null
+      const lng = resolved ? resolved.lng : null
 
       // SVG Projection (for fallback mode)
       let svgX = null
       let svgY = null
-      if (lat && lng) {
+      if (lat !== null && lng !== null) {
         svgX = ((lng - 68) / (97 - 68)) * 600
         svgY = ((37 - lat) / (37 - 8)) * 650
       }
@@ -360,6 +346,16 @@ export function MapPage() {
       </div>
 
       {/* Main Map View Area */}
+      {loadError && (
+        <div
+          role="alert"
+          className="mt-6 rounded-sm border border-red-500/40 bg-red-950/20 p-4 text-xs text-red-200"
+        >
+          <p className="font-mono font-semibold text-red-400">Observation Network Sync Error</p>
+          <p className="mt-1">{loadError}</p>
+        </div>
+      )}
+
       {loading ? (
         <div className="mt-6 rounded-sm border border-line bg-surface p-12 text-center">
           <p className="font-mono text-xs tracking-wider text-muted uppercase">

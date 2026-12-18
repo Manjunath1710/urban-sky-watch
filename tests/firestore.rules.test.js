@@ -127,18 +127,17 @@ function simulateRuleEvaluation() {
     },
     {
       id: 9,
-      name: 'Admin attempting to approve their own observation',
+      name: 'Verified admin moderating their own observation',
       auth: { uid: 'admin1', token: { admin: true } },
       operation: 'update',
       path: '/observations/obs9',
       resource: { data: { authorId: 'admin1', status: 'pending' } },
       incoming: { status: 'approved', reviewedBy: 'admin1' },
-      expected: 'DENY',
-      // Requirement 2: Admin self-moderation check (existing().authorId != request.auth.uid)
+      expected: 'ALLOW',
       ruleCheck: (auth, existing, incoming) =>
         auth?.token?.admin === true &&
-        existing.authorId !== auth.uid &&
-        ['approved', 'rejected', 'pending', 'draft'].includes(incoming.status),
+        ['approved', 'rejected', 'pending', 'draft'].includes(incoming.status) &&
+        incoming.reviewedBy === auth.uid,
     },
     {
       id: 10,

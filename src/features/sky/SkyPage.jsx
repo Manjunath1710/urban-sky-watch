@@ -163,7 +163,9 @@ export function SkyPage() {
                     {weather.cloudCover !== null ? `${weather.cloudCover}%` : 'N/A'}
                   </p>
                   <p className="mt-1 text-[11px] text-muted">
-                    {weather.cloudCover <= 15
+                    {weather.cloudCover === null
+                      ? 'Unavailable'
+                      : weather.cloudCover <= 15
                       ? 'Clear conditions'
                       : weather.cloudCover <= 50
                       ? 'Partially cloudy'
@@ -185,7 +187,11 @@ export function SkyPage() {
                     {weather.humidity !== null ? `${weather.humidity}%` : 'N/A'}
                   </p>
                   <p className="mt-1 text-[11px] text-muted">
-                    {weather.humidity > 80 ? 'Dew point caution' : 'Moderate dew risk'}
+                    {weather.humidity === null
+                      ? 'Unavailable'
+                      : weather.humidity > 80
+                      ? 'Dew point caution'
+                      : 'Moderate dew risk'}
                   </p>
                 </div>
 

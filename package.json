@@ -9,6 +9,8 @@
     "lint": "oxlint",
     "test:rules": "node tests/firestore.rules.test.js",
     "test:realtime": "node tests/realtime.sync.test.js",
+    "test:scientific": "node tests/scientific.logic.test.js",
+    "test:e2e": "node tests/e2e.firebase.test.mjs",
     "admin:provision": "node scripts/set-admin-claim.mjs",
     "preview": "vite preview"
   },

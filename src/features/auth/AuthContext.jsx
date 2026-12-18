@@ -11,16 +11,9 @@ import { auth, googleProvider } from '../../lib/firebase/firebase.js'
 import { syncUserProfile } from '../../lib/firestore/users.js'
 import { AuthContext } from './authContextDef.js'
 
-const ADMIN_EMAILS = ['smanjunath8149@gmail.com']
-
-function checkIsAdmin(currentUser, profile, tokenResult) {
+function checkIsAdmin(currentUser, tokenResult) {
   if (!currentUser) return false
-  if (tokenResult?.claims?.admin === true) return true
-  if (profile?.role === 'admin') return true
-  if (currentUser.email && ADMIN_EMAILS.includes(currentUser.email.trim().toLowerCase())) {
-    return true
-  }
-  return false
+  return tokenResult?.claims?.admin === true
 }
 
 export function AuthProvider({ children }) {
@@ -42,13 +35,13 @@ export function AuthProvider({ children }) {
 
     try {
       const tokenResult = await currentUser.getIdTokenResult()
-      const adminActive = checkIsAdmin(currentUser, profile, tokenResult)
+      const adminActive = checkIsAdmin(currentUser, tokenResult)
       setIsAdmin(adminActive)
       setClaims(tokenResult.claims || {})
     } catch (e) {
       console.warn('Error reading token claims:', e)
-      const adminActive = checkIsAdmin(currentUser, profile, null)
-      setIsAdmin(adminActive)
+      setIsAdmin(false)
+      setClaims(null)
     }
   }
 
@@ -56,14 +49,14 @@ export function AuthProvider({ children }) {
     if (!auth.currentUser) return { isAdmin: false, hasAdminClaim: false, claims: {} }
     try {
       const tokenResult = await auth.currentUser.getIdTokenResult(true)
-      const adminActive = checkIsAdmin(auth.currentUser, userProfile, tokenResult)
+      const adminActive = checkIsAdmin(auth.currentUser, tokenResult)
       setIsAdmin(adminActive)
       setClaims(tokenResult.claims || {})
       return { isAdmin: adminActive, hasAdminClaim: tokenResult.claims?.admin === true, claims: tokenResult.claims }
     } catch (e) {
       console.warn('Failed to refresh claims:', e)
-      const adminActive = checkIsAdmin(auth.currentUser, userProfile, null)
-      return { isAdmin: adminActive, hasAdminClaim: false, claims: {} }
+      setIsAdmin(false)
+      return { isAdmin: false, hasAdminClaim: false, claims: {} }
     }
   }
 
@@ -116,6 +109,8 @@ export function AuthProvider({ children }) {
     await signOut(auth)
     setUser(null)
     setUserProfile(null)
+    setIsAdmin(false)
+    setClaims(null)
   }
 
   const value = {

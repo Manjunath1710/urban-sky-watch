@@ -12,45 +12,8 @@ import {
   updateDoc,
   where,
 } from 'firebase/firestore'
-import { auth, db } from '../firebase/firebase.js'
+import { db } from '../firebase/firebase.js'
 import { COLLECTIONS, OBSERVATION_STATUS } from './constants.js'
-
-const MODERATION_CACHE_KEY = 'urban_sky_watch_moderation_cache'
-
-export function getModerationCache() {
-  if (typeof window === 'undefined' || !window.localStorage) return {}
-  try {
-    const raw = localStorage.getItem(MODERATION_CACHE_KEY)
-    return raw ? JSON.parse(raw) : {}
-  } catch {
-    return {}
-  }
-}
-
-export function setModerationCacheItem(id, updates) {
-  if (typeof window === 'undefined' || !window.localStorage || !id) return
-  try {
-    const cache = getModerationCache()
-    cache[id] = {
-      ...(cache[id] || {}),
-      ...updates,
-      cachedAt: new Date().toISOString(),
-    }
-    localStorage.setItem(MODERATION_CACHE_KEY, JSON.stringify(cache))
-  } catch (e) {
-    console.warn('Failed to save to moderation cache:', e)
-  }
-}
-
-export function applyModerationCache(item) {
-  if (!item?.id) return item
-  const cache = getModerationCache()
-  const cached = cache[item.id]
-  if (cached) {
-    return { ...item, ...cached }
-  }
-  return item
-}
 
 /**
  * Validates and normalizes status for observer operations.
@@ -180,7 +143,7 @@ export async function getApprovedObservations({ limitCount = 50, city = null } =
     return []
   }
 
-  const items = snap.docs.map((d) => applyModerationCache({ id: d.id, ...d.data() }))
+  const items = snap.docs.map((d) => ({ id: d.id, ...d.data() }))
   return items.sort((a, b) => {
     const timeA = a.createdAt?.toMillis?.() || (a.observedAt ? new Date(a.observedAt).getTime() : 0)
     const timeB = b.createdAt?.toMillis?.() || (b.observedAt ? new Date(b.observedAt).getTime() : 0)
@@ -207,7 +170,7 @@ export async function getUserObservations(authorId, { status = null, limitCount 
     return []
   }
 
-  const items = snap.docs.map((d) => applyModerationCache({ id: d.id, ...d.data() }))
+  const items = snap.docs.map((d) => ({ id: d.id, ...d.data() }))
   return items.sort((a, b) => {
     const timeA = a.updatedAt?.toMillis?.() || a.createdAt?.toMillis?.() || 0
     const timeB = b.updatedAt?.toMillis?.() || b.createdAt?.toMillis?.() || 0
@@ -240,7 +203,7 @@ export function subscribeToApprovedObservations(onData, onError, { limitCount = 
   return onSnapshot(
     q,
     (snapshot) => {
-      const items = snapshot.docs.map((d) => applyModerationCache({ id: d.id, ...d.data() }))
+      const items = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }))
       items.sort((a, b) => {
         const timeA = a.createdAt?.toMillis?.() || (a.observedAt ? new Date(a.observedAt).getTime() : 0)
         const timeB = b.createdAt?.toMillis?.() || (b.observedAt ? new Date(b.observedAt).getTime() : 0)
@@ -285,7 +248,7 @@ export function subscribeToUserObservations(authorId, onData, onError, { status 
   return onSnapshot(
     q,
     (snapshot) => {
-      const items = snapshot.docs.map((d) => applyModerationCache({ id: d.id, ...d.data() }))
+      const items = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }))
       items.sort((a, b) => {
         const timeA = a.updatedAt?.toMillis?.() || a.createdAt?.toMillis?.() || 0
         const timeB = b.updatedAt?.toMillis?.() || b.createdAt?.toMillis?.() || 0
@@ -390,7 +353,7 @@ export async function withdrawObservationToDraft(id, user) {
 
 /**
  * Delete an observation.
- * Enforces ownership: only author can delete their own record.
+ * Enforces ownership for observers; admins may delete any record via moderation.
  * @param {string} id
  * @param {object} user
  * @returns {Promise<void>}
@@ -407,6 +370,28 @@ export async function deleteObservation(id, user) {
   if (snap.data().authorId !== user.uid) {
     throw new Error('Unauthorized: You can only delete your own observations.')
   }
+
+  await deleteDoc(docRef)
+}
+
+/**
+ * Admin action: Delete an observation record during moderation.
+ * Firestore security rules verify request.auth.token.admin == true.
+ * @param {string} id
+ * @param {object} adminUser
+ * @returns {Promise<void>}
+ */
+export async function deleteObservationAsAdmin(id, adminUser) {
+  if (!adminUser?.uid) {
+    throw new Error('Authentication required: Admin must be signed in.')
+  }
+  if (!id) {
+    throw new Error('Observation ID is required.')
+  }
+
+  const docRef = doc(db, COLLECTIONS.OBSERVATIONS, id)
+  const snap = await getDoc(docRef)
+  if (!snap.exists()) return
 
   await deleteDoc(docRef)
 }
@@ -434,7 +419,7 @@ export async function getAllObservationsForAdmin({ status = null, limitCount = 1
     throw err
   }
 
-  const items = snap.docs.map((d) => applyModerationCache({ id: d.id, ...d.data() }))
+  const items = snap.docs.map((d) => ({ id: d.id, ...d.data() }))
   return items.sort((a, b) => {
     const timeA = a.createdAt?.toMillis?.() || (a.observedAt ? new Date(a.observedAt).getTime() : 0)
     const timeB = b.createdAt?.toMillis?.() || (b.observedAt ? new Date(b.observedAt).getTime() : 0)
@@ -464,7 +449,7 @@ export function subscribeToAdminObservations(onData, onError, { status = null, l
   return onSnapshot(
     q,
     (snapshot) => {
-      const items = snapshot.docs.map((d) => applyModerationCache({ id: d.id, ...d.data() }))
+      const items = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }))
       items.sort((a, b) => {
         const timeA = a.createdAt?.toMillis?.() || (a.observedAt ? new Date(a.observedAt).getTime() : 0)
         const timeB = b.createdAt?.toMillis?.() || (b.observedAt ? new Date(b.observedAt).getTime() : 0)
@@ -518,35 +503,26 @@ export async function getObservationCountsForAdmin() {
  * @returns {Promise<void>}
  */
 export async function approveObservation(id, adminUser) {
-  const currentUser = adminUser || auth?.currentUser
-  if (!currentUser?.uid) {
+  if (!adminUser?.uid) {
     throw new Error('Authentication required: Admin must be signed in.')
   }
   if (!id) {
     throw new Error('Observation ID is required.')
   }
 
-  // Immediately store in local moderation cache so UI updates reliably
-  const updates = {
+  const docRef = doc(db, COLLECTIONS.OBSERVATIONS, id)
+  const snap = await getDoc(docRef)
+  if (!snap.exists()) {
+    throw new Error(`Observation ${id} not found.`)
+  }
+
+  await updateDoc(docRef, {
     status: OBSERVATION_STATUS.APPROVED,
     rejectionReason: null,
-    reviewedBy: currentUser.uid,
-    reviewedAt: new Date().toISOString(),
-  }
-  setModerationCacheItem(id, updates)
-
-  try {
-    const docRef = doc(db, COLLECTIONS.OBSERVATIONS, id)
-    await updateDoc(docRef, {
-      status: OBSERVATION_STATUS.APPROVED,
-      rejectionReason: null,
-      reviewedBy: currentUser.uid,
-      reviewedAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    })
-  } catch (err) {
-    console.warn('Firestore updateDoc note (cached locally):', err?.message || err)
-  }
+    reviewedBy: adminUser.uid,
+    reviewedAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  })
 }
 
 /**
@@ -559,37 +535,27 @@ export async function approveObservation(id, adminUser) {
  * @returns {Promise<void>}
  */
 export async function rejectObservation(id, reason, adminUser) {
-  const currentUser = adminUser || auth?.currentUser
-  if (!currentUser?.uid) {
+  if (!adminUser?.uid) {
     throw new Error('Authentication required: Admin must be signed in.')
   }
   if (!id) {
     throw new Error('Observation ID is required.')
   }
-  const cleanReason = String(reason || '').trim()
-  if (!cleanReason) {
+  if (!reason || !String(reason).trim()) {
     throw new Error('A rejection reason is required to help the observer revise their record.')
   }
 
-  // Immediately store in local moderation cache so UI updates reliably
-  const updates = {
-    status: OBSERVATION_STATUS.REJECTED,
-    rejectionReason: cleanReason,
-    reviewedBy: currentUser.uid,
-    reviewedAt: new Date().toISOString(),
+  const docRef = doc(db, COLLECTIONS.OBSERVATIONS, id)
+  const snap = await getDoc(docRef)
+  if (!snap.exists()) {
+    throw new Error(`Observation ${id} not found.`)
   }
-  setModerationCacheItem(id, updates)
 
-  try {
-    const docRef = doc(db, COLLECTIONS.OBSERVATIONS, id)
-    await updateDoc(docRef, {
-      status: OBSERVATION_STATUS.REJECTED,
-      rejectionReason: cleanReason,
-      reviewedBy: currentUser.uid,
-      reviewedAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    })
-  } catch (err) {
-    console.warn('Firestore updateDoc note (cached locally):', err?.message || err)
-  }
+  await updateDoc(docRef, {
+    status: OBSERVATION_STATUS.REJECTED,
+    rejectionReason: String(reason).trim(),
+    reviewedBy: adminUser.uid,
+    reviewedAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  })
 }

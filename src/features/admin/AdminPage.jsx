@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../auth/useAuth.js'
+import { getBortleBadgeClasses } from '../../lib/bortle.js'
 import {
   approveObservation,
+  deleteObservationAsAdmin,
   OBSERVATION_STATUS,
   rejectObservation,
   subscribeToAdminObservations,
@@ -10,11 +12,7 @@ import {
 
 function getBortleBadge(bortle) {
   if (!bortle) return null
-  let colorClass = 'border-slate-500/40 bg-slate-950/40 text-slate-300'
-  if (bortle <= 2) colorClass = 'border-sky-500/40 bg-sky-950/40 text-sky-300'
-  else if (bortle <= 4) colorClass = 'border-emerald-500/40 bg-emerald-950/40 text-emerald-300'
-  else if (bortle <= 6) colorClass = 'border-yellow-500/40 bg-yellow-950/40 text-yellow-300'
-  else colorClass = 'border-red-500/40 bg-red-950/40 text-red-300'
+  const colorClass = getBortleBadgeClasses(bortle)
 
   return (
     <span
@@ -55,8 +53,7 @@ export function AdminPage() {
     setListenerKey((k) => k + 1)
   }, [])
 
-  const isAuthorizedAdmin =
-    isAdmin || Boolean(user?.email && ['smanjunath8149@gmail.com'].includes(user.email.toLowerCase()))
+  const isAuthorizedAdmin = Boolean(isAdmin)
 
   useEffect(() => {
     if (!isAuthorizedAdmin) {
@@ -112,21 +109,6 @@ export function AdminPage() {
     setActionSuccess('')
     setBusyId(record.id)
 
-    // Optimistically update local observations list so UI updates immediately
-    setObservations((prev) =>
-      prev.map((o) =>
-        o.id === record.id
-          ? {
-              ...o,
-              status: OBSERVATION_STATUS.APPROVED,
-              rejectionReason: null,
-              reviewedAt: new Date().toISOString(),
-              reviewedBy: user?.uid || 'admin',
-            }
-          : o,
-      ),
-    )
-
     try {
       await approveObservation(record.id, user)
       setActionSuccess(
@@ -156,42 +138,55 @@ export function AdminPage() {
       setRejectReasonError('Please provide a reason for rejection to guide the observer.')
       return
     }
-
-    const targetId = rejectTargetId
-    const reasonText = rejectReason.trim()
+    if (rejectReason.trim().length > 500) {
+      setRejectReasonError('Rejection reason must be 500 characters or fewer.')
+      return
+    }
 
     setActionError('')
     setActionSuccess('')
-    setBusyId(targetId)
-
-    // Optimistically update local observations list so UI updates immediately
-    setObservations((prev) =>
-      prev.map((o) =>
-        o.id === targetId
-          ? {
-              ...o,
-              status: OBSERVATION_STATUS.REJECTED,
-              rejectionReason: reasonText,
-              reviewedAt: new Date().toISOString(),
-              reviewedBy: user?.uid || 'admin',
-            }
-          : o,
-      ),
-    )
+    setBusyId(rejectTargetId)
 
     try {
-      await rejectObservation(targetId, reasonText, user)
+      await rejectObservation(rejectTargetId, rejectReason.trim(), user)
       setActionSuccess('Observation rejected and returned to observer with feedback.')
       setRejectModalOpen(false)
       setRejectTargetId(null)
       setRejectReason('')
-      if (selectedRecord?.id === targetId) {
+      if (selectedRecord?.id === rejectTargetId) {
         setSelectedRecord(null)
       }
     } catch (err) {
-      console.error('Failed to reject observation:', err)
       setActionError(err.message || 'Failed to reject observation.')
-      setRejectReasonError(err.message || 'Failed to reject observation.')
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  async function handleDeleteRecord(record) {
+    if (!record?.id) return
+    if (
+      !window.confirm(
+        `Permanently delete observation "${record.place || record.city || record.id}"? This cannot be undone.`,
+      )
+    ) {
+      return
+    }
+
+    setActionError('')
+    setActionSuccess('')
+    setBusyId(record.id)
+
+    try {
+      await deleteObservationAsAdmin(record.id, user)
+      setActionSuccess(
+        `Observation "${record.place || record.city || record.id}" deleted by administrator.`,
+      )
+      if (selectedRecord?.id === record.id) {
+        setSelectedRecord(null)
+      }
+    } catch (err) {
+      setActionError(err.message || 'Failed to delete observation.')
     } finally {
       setBusyId(null)
     }
@@ -598,7 +593,7 @@ await admin.auth().setCustomUserClaims('${user?.uid || '<OBSERVER_UID>'}', {
                             type="button"
                             disabled={isBusy}
                             onClick={() => handleApprove(obs)}
-                            className="rounded-sm bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-60 transition-colors"
+                            className="rounded-sm bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-50 transition-colors"
                           >
                             {isBusy ? 'Approving...' : '✓ Approve & Publish'}
                           </button>
@@ -606,7 +601,7 @@ await admin.auth().setCustomUserClaims('${user?.uid || '<OBSERVER_UID>'}', {
                             type="button"
                             disabled={isBusy}
                             onClick={() => openRejectModal(obs)}
-                            className="rounded-sm border border-red-500/40 bg-red-950/30 px-3 py-1.5 text-xs font-semibold text-red-300 hover:bg-red-900/50 disabled:opacity-60 transition-colors"
+                            className="rounded-sm border border-red-500/40 bg-red-950/30 px-3 py-1.5 text-xs font-semibold text-red-300 hover:bg-red-900/50 disabled:cursor-not-allowed disabled:opacity-50 transition-colors"
                           >
                             ✕ Reject with Feedback
                           </button>
@@ -624,6 +619,15 @@ await admin.auth().setCustomUserClaims('${user?.uid || '<OBSERVER_UID>'}', {
                           ● Under Revision
                         </span>
                       )}
+
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => handleDeleteRecord(obs)}
+                        className="rounded-sm border border-line bg-bg px-3 py-1.5 text-xs text-red-400 hover:text-red-300 disabled:opacity-60 w-full sm:w-auto text-center"
+                      >
+                        Delete Record
+                      </button>
                     </div>
                   </div>
                 </div>
@@ -664,12 +668,6 @@ await admin.auth().setCustomUserClaims('${user?.uid || '<OBSERVER_UID>'}', {
               </button>
             </div>
 
-            {actionError && (
-              <div className="rounded-sm border border-red-500/40 bg-red-950/20 p-3 text-xs text-red-300">
-                {actionError}
-              </div>
-            )}
-
             {/* Complete Data Breakdown */}
             <div className="space-y-4 text-xs">
               <div className="grid grid-cols-2 gap-4 rounded-sm border border-line bg-bg p-4 sm:grid-cols-3">
@@ -682,6 +680,13 @@ await admin.auth().setCustomUserClaims('${user?.uid || '<OBSERVER_UID>'}', {
                   <p className="font-mono uppercase text-muted text-[10px]">Location</p>
                   <p className="text-ink font-medium mt-0.5">{selectedRecord.place || selectedRecord.city}</p>
                   <p className="text-muted text-[10px]">{selectedRecord.state || 'India'}</p>
+                  {selectedRecord.location?.latitude !== undefined &&
+                    selectedRecord.location?.longitude !== undefined && (
+                      <p className="font-mono text-[10px] text-accent mt-0.5">
+                        {Number(selectedRecord.location.latitude).toFixed(4)}°N,{' '}
+                        {Number(selectedRecord.location.longitude).toFixed(4)}°E
+                      </p>
+                    )}
                 </div>
                 <div>
                   <p className="font-mono uppercase text-muted text-[10px]">Observation Time</p>
@@ -758,8 +763,11 @@ await admin.auth().setCustomUserClaims('${user?.uid || '<OBSERVER_UID>'}', {
                 <div className="rounded-sm border border-line/60 bg-surface-2 p-3 text-[11px] text-muted">
                   <p className="font-mono uppercase text-ink font-semibold">Moderation Record</p>
                   <p className="mt-1">
-                    Reviewed on {new Date(selectedRecord.reviewedAt.toMillis()).toLocaleString()} by{' '}
-                    <span className="font-mono text-ink">{selectedRecord.reviewedBy}</span>
+                    Reviewed on{' '}
+                    {selectedRecord.reviewedAt?.toMillis
+                      ? new Date(selectedRecord.reviewedAt.toMillis()).toLocaleString()
+                      : 'Just now'}{' '}
+                    by <span className="font-mono text-ink">{selectedRecord.reviewedBy}</span>
                   </p>
                   {selectedRecord.rejectionReason && (
                     <p className="mt-1 text-red-300">
@@ -772,13 +780,23 @@ await admin.auth().setCustomUserClaims('${user?.uid || '<OBSERVER_UID>'}', {
 
             {/* Modal Bottom Actions */}
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">
-              <button
-                type="button"
-                onClick={() => setSelectedRecord(null)}
-                className="rounded-sm border border-line bg-surface-2 px-4 py-2 text-xs text-muted hover:text-ink"
-              >
-                Close Inspection
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSelectedRecord(null)}
+                  className="rounded-sm border border-line bg-surface-2 px-4 py-2 text-xs text-muted hover:text-ink"
+                >
+                  Close Inspection
+                </button>
+                <button
+                  type="button"
+                  disabled={busyId === selectedRecord.id}
+                  onClick={() => handleDeleteRecord(selectedRecord)}
+                  className="rounded-sm border border-red-500/40 bg-bg px-3.5 py-2 text-xs text-red-400 hover:text-red-300 disabled:opacity-60"
+                >
+                  Delete Record
+                </button>
+              </div>
 
               {selectedRecord.status === OBSERVATION_STATUS.PENDING && (
                 <div className="flex items-center gap-2">
@@ -786,7 +804,7 @@ await admin.auth().setCustomUserClaims('${user?.uid || '<OBSERVER_UID>'}', {
                     type="button"
                     disabled={busyId === selectedRecord.id}
                     onClick={() => openRejectModal(selectedRecord)}
-                    className="rounded-sm border border-red-500/40 bg-red-950/30 px-3.5 py-2 text-xs font-semibold text-red-300 hover:bg-red-900/50"
+                    className="rounded-sm border border-red-500/40 bg-red-950/30 px-3.5 py-2 text-xs font-semibold text-red-300 hover:bg-red-900/50 disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     Reject...
                   </button>
@@ -794,7 +812,7 @@ await admin.auth().setCustomUserClaims('${user?.uid || '<OBSERVER_UID>'}', {
                     type="button"
                     disabled={busyId === selectedRecord.id}
                     onClick={() => handleApprove(selectedRecord)}
-                    className="rounded-sm bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500"
+                    className="rounded-sm bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     {busyId === selectedRecord.id ? 'Approving...' : 'Approve & Publish'}
                   </button>
@@ -824,12 +842,6 @@ await admin.auth().setCustomUserClaims('${user?.uid || '<OBSERVER_UID>'}', {
               <p className="text-xs font-mono text-red-400">{rejectReasonError}</p>
             )}
 
-            {actionError && (
-              <div className="rounded-sm border border-red-500/40 bg-red-950/20 p-2.5 text-xs text-red-300">
-                {actionError}
-              </div>
-            )}
-
             <div>
               <label
                 htmlFor="rejectReason"
@@ -840,6 +852,7 @@ await admin.auth().setCustomUserClaims('${user?.uid || '<OBSERVER_UID>'}', {
               <textarea
                 id="rejectReason"
                 rows={4}
+                maxLength={500}
                 required
                 value={rejectReason}
                 onChange={(e) => setRejectReason(e.target.value)}

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../auth/useAuth.js'
+import { getBortleBadgeClasses } from '../../lib/bortle.js'
 import {
   deleteObservation,
   OBSERVATION_STATUS,
@@ -10,7 +11,7 @@ import {
 } from '../../lib/firestore/index.js'
 
 export function DashboardPage() {
-  const { user, userProfile } = useAuth()
+  const { user, userProfile, isAdmin } = useAuth()
   const [observations, setObservations] = useState([])
   const [loading, setLoading] = useState(Boolean(user?.uid))
   const [activeFilter, setActiveFilter] = useState('all')
@@ -108,7 +109,10 @@ export function DashboardPage() {
             {userProfile?.displayName || user?.displayName || 'Observer Dashboard'}
           </h1>
           <p className="mt-1 text-sm text-muted">
-            {user?.email} • Role: <span className="font-mono text-ink">{userProfile?.role || 'observer'}</span>
+            {user?.email} • Role:{' '}
+            <span className="font-mono text-ink">
+              {isAdmin ? 'admin' : userProfile?.role || 'observer'}
+            </span>
           </p>
         </div>
         <Link
@@ -279,7 +283,9 @@ export function DashboardPage() {
                           {obs.status}
                         </span>
                         {obs.bortleScale && (
-                          <span className="font-mono text-xs text-accent">
+                          <span
+                            className={`inline-flex rounded-sm border px-2 py-0.5 font-mono text-[11px] font-semibold ${getBortleBadgeClasses(obs.bortleScale)}`}
+                          >
                             Bortle Class {obs.bortleScale}
                           </span>
                         )}
@@ -290,6 +296,11 @@ export function DashboardPage() {
                         {obs.sqm && (
                           <span className="font-mono text-xs text-muted/90">
                             • SQM: {obs.sqm} mag/arcsec²
+                          </span>
+                        )}
+                        {obs.observedAt && (
+                          <span className="font-mono text-xs text-muted/80">
+                            • {new Date(obs.observedAt).toLocaleDateString()}
                           </span>
                         )}
                       </div>

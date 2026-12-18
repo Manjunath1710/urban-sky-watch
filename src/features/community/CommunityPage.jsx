@@ -1,20 +1,27 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { getBortleBadgeClasses } from '../../lib/bortle.js'
 import { subscribeToApprovedObservations } from '../../lib/firestore/index.js'
 
 export function CommunityPage() {
   const [observations, setObservations] = useState([])
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
   const [selectedCity, setSelectedCity] = useState('all')
 
   useEffect(() => {
     const unsubscribe = subscribeToApprovedObservations(
       (data) => {
         setObservations(data)
+        setError('')
         setLoading(false)
       },
       (err) => {
         console.error('Failed to sync approved community observations:', err)
+        setError(
+          err?.message ||
+            'Unable to connect to the community observations feed. Please check your connection and try again.',
+        )
         setLoading(false)
       },
       { limitCount: 100 },
@@ -94,6 +101,16 @@ export function CommunityPage() {
               Loading community sky records...
             </p>
           </div>
+        ) : error ? (
+          <div
+            role="alert"
+            className="rounded-sm border border-red-500/40 bg-red-950/20 p-6 text-sm text-red-200"
+          >
+            <p className="font-mono text-xs font-semibold text-red-400 uppercase">
+              Community Feed Error
+            </p>
+            <p className="mt-1">{error}</p>
+          </div>
         ) : filteredObservations.length === 0 ? (
           <div className="rounded-sm border border-line bg-surface p-12 text-center">
             <p className="inline-flex rounded-sm border border-line bg-surface-2 px-2 py-1 font-mono text-xs tracking-wide text-muted">
@@ -126,13 +143,15 @@ export function CommunityPage() {
                       {obs.state ? `, ${obs.state}` : ''}
                     </span>
                     <div className="flex items-center gap-1.5">
-                      {obs.sqm && (
+                      {obs.sqm !== null && obs.sqm !== undefined && (
                         <span className="rounded-sm border border-line bg-surface-2 px-1.5 py-0.5 font-mono text-[10px] text-muted">
-                          {obs.sqm} SQM
+                          {obs.sqm} mag/arcsec²
                         </span>
                       )}
                       {obs.bortleScale && (
-                        <span className="rounded-sm border border-emerald-500/30 bg-emerald-950/30 px-2 py-0.5 font-mono text-[10px] text-emerald-300">
+                        <span
+                          className={`rounded-sm border px-2 py-0.5 font-mono text-[10px] font-semibold ${getBortleBadgeClasses(obs.bortleScale)}`}
+                        >
                           Bortle {obs.bortleScale}
                         </span>
                       )}
@@ -143,6 +162,26 @@ export function CommunityPage() {
 
                   {obs.location?.placeName && (
                     <p className="mt-1 font-mono text-xs text-muted">Site: {obs.location.placeName}</p>
+                  )}
+
+                  {(obs.cloudCover || obs.limitingMagnitude !== null && obs.limitingMagnitude !== undefined || obs.equipment) && (
+                    <div className="mt-2 flex flex-wrap gap-2 font-mono text-[10px] text-muted">
+                      {obs.cloudCover && (
+                        <span className="rounded-xs border border-line/60 bg-bg px-1.5 py-0.5">
+                          Sky: {obs.cloudCover}
+                        </span>
+                      )}
+                      {obs.limitingMagnitude !== null && obs.limitingMagnitude !== undefined && (
+                        <span className="rounded-xs border border-line/60 bg-bg px-1.5 py-0.5">
+                          NELM: {obs.limitingMagnitude}
+                        </span>
+                      )}
+                      {obs.equipment && (
+                        <span className="rounded-xs border border-line/60 bg-bg px-1.5 py-0.5">
+                          {obs.equipment}
+                        </span>
+                      )}
+                    </div>
                   )}
 
                   {obs.notes && (

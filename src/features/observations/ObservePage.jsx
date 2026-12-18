@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../auth/useAuth.js'
+import { BORTLE_OPTIONS } from '../../lib/bortle.js'
 import {
   createObservation,
   getObservationById,
@@ -10,19 +11,15 @@ import {
 import {
   fetchCurrentWeather,
   resolveLocationCoordinates,
+  validateCoordinates,
 } from '../../lib/weather/openMeteo.js'
 
-const BORTLE_OPTIONS = [
-  { value: 1, label: 'Class 1: Excellent Dark Sky (Zodiacal light, M33 direct vision)' },
-  { value: 2, label: 'Class 2: Typical Truly Dark Sky (Milky Way highly structured)' },
-  { value: 3, label: 'Class 3: Rural Sky (Some light pollution evident on horizon)' },
-  { value: 4, label: 'Class 4: Rural/Suburban Transition (Light domes visible over cities)' },
-  { value: 5, label: 'Class 5: Suburban Sky (Milky Way very weak, washed out near horizon)' },
-  { value: 6, label: 'Class 6: Bright Suburban Sky (Milky Way only visible near zenith)' },
-  { value: 7, label: 'Class 7: Suburban/Urban Transition (Milky Way completely invisible)' },
-  { value: 8, label: 'Class 8: City Sky (Sky glow bright white or orange, few constellations visible)' },
-  { value: 9, label: 'Class 9: Inner-City Sky (Only Moon, bright planets, and few brightest stars visible)' },
-]
+function toLocalDateTimeInputValue(dateInput) {
+  const date = dateInput ? new Date(dateInput) : new Date()
+  if (Number.isNaN(date.getTime())) return ''
+  const pad = (n) => String(n).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
 
 export function ObservePage() {
   const { user } = useAuth()
@@ -41,10 +38,10 @@ export function ObservePage() {
   const [city, setCity] = useState('')
   const [stateName, setStateName] = useState('')
   const [placeName, setPlaceName] = useState('')
+  const [latitude, setLatitude] = useState('')
+  const [longitude, setLongitude] = useState('')
   const [bortleScale, setBortleScale] = useState(6)
-  const [observedAt, setObservedAt] = useState(() =>
-    new Date().toISOString().slice(0, 16),
-  )
+  const [observedAt, setObservedAt] = useState(() => toLocalDateTimeInputValue())
   const [sqm, setSqm] = useState('')
   const [limitingMagnitude, setLimitingMagnitude] = useState('')
   const [photosInput, setPhotosInput] = useState('')
@@ -57,13 +54,56 @@ export function ObservePage() {
   const [weatherContext, setWeatherContext] = useState(null)
   const [weatherLoading, setWeatherLoading] = useState(false)
   const [weatherNotice, setWeatherNotice] = useState('')
+  const [geoNotice, setGeoNotice] = useState('')
+
+  function handleFillCoordsFromCity() {
+    setGeoNotice('')
+    const coords = resolveLocationCoordinates(null, city, place)
+    if (!coords) {
+      setGeoNotice(
+        'City not found in built-in India coordinates list. Please enter latitude and longitude manually or use GPS.',
+      )
+      return
+    }
+    setLatitude(String(coords.lat))
+    setLongitude(String(coords.lng))
+  }
+
+  function handleUseCurrentGps() {
+    setGeoNotice('')
+    if (!navigator?.geolocation) {
+      setGeoNotice('Browser geolocation is not supported in this environment.')
+      return
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setLatitude(pos.coords.latitude.toFixed(4))
+        setLongitude(pos.coords.longitude.toFixed(4))
+      },
+      (geoErr) => {
+        setGeoNotice(geoErr.message || 'Unable to read GPS coordinates from browser.')
+      },
+      { enableHighAccuracy: true, timeout: 8000 },
+    )
+  }
 
   async function handleFetchWeatherContext() {
     setWeatherNotice('')
-    const coords = resolveLocationCoordinates(null, city, place)
+    let coords = null
+    if (latitude.trim() !== '' && longitude.trim() !== '') {
+      const validation = validateCoordinates(latitude, longitude)
+      if (!validation.valid) {
+        setWeatherNotice(validation.error)
+        return
+      }
+      coords = { lat: validation.lat, lng: validation.lng }
+    } else {
+      coords = resolveLocationCoordinates(null, city, place)
+    }
+
     if (!coords) {
       setWeatherNotice(
-        'Please enter a recognizable city or place (e.g. Bengaluru, Mumbai, Pune, Delhi, Kodaikanal, Hanle) to query atmospheric readings.',
+        'Please enter coordinates or a recognizable city/place (e.g. Bengaluru, Mumbai, Pune, Delhi, Kodaikanal, Hanle) to query atmospheric readings.',
       )
       return
     }
@@ -103,12 +143,26 @@ export function ObservePage() {
         setCity(doc.city || '')
         setStateName(doc.state || '')
         setPlaceName(doc.location?.placeName || '')
+        setLatitude(
+          doc.location?.latitude !== undefined && doc.location?.latitude !== null
+            ? String(doc.location.latitude)
+            : '',
+        )
+        setLongitude(
+          doc.location?.longitude !== undefined && doc.location?.longitude !== null
+            ? String(doc.location.longitude)
+            : '',
+        )
         setBortleScale(doc.bortleScale || 6)
         if (doc.observedAt) {
-          setObservedAt(new Date(doc.observedAt).toISOString().slice(0, 16))
+          setObservedAt(toLocalDateTimeInputValue(doc.observedAt))
         }
         setSqm(doc.sqm !== null && doc.sqm !== undefined ? String(doc.sqm) : '')
-        setLimitingMagnitude(doc.limitingMagnitude ?? '')
+        setLimitingMagnitude(
+          doc.limitingMagnitude !== null && doc.limitingMagnitude !== undefined
+            ? String(doc.limitingMagnitude)
+            : '',
+        )
         setPhotosInput(Array.isArray(doc.photos) ? doc.photos.join(', ') : '')
         setCloudCover(doc.cloudCover || 'Clear (<10%)')
         setEquipment(doc.equipment || 'Naked Eye')
@@ -134,6 +188,45 @@ export function ObservePage() {
       return
     }
 
+    const hasLat = latitude.trim() !== ''
+    const hasLng = longitude.trim() !== ''
+    if (hasLat !== hasLng) {
+      setError('Please provide both latitude and longitude, or leave both blank.')
+      return
+    }
+
+    let parsedCoords = null
+    if (hasLat && hasLng) {
+      const validation = validateCoordinates(latitude, longitude)
+      if (!validation.valid) {
+        setError(validation.error)
+        return
+      }
+      parsedCoords = { lat: validation.lat, lng: validation.lng }
+    }
+
+    if (sqm.trim() !== '') {
+      const sqmNum = Number(sqm)
+      if (Number.isNaN(sqmNum) || sqmNum < 10 || sqmNum > 25) {
+        setError('SQM reading must be between 10 and 25 mag/arcsec².')
+        return
+      }
+    }
+
+    if (limitingMagnitude.trim() !== '') {
+      const nelmNum = Number(limitingMagnitude)
+      if (Number.isNaN(nelmNum) || nelmNum < 0 || nelmNum > 10) {
+        setError('Limiting magnitude (NELM) must be between 0 and 10.')
+        return
+      }
+    }
+
+    const parsedDate = observedAt ? new Date(observedAt) : new Date()
+    if (Number.isNaN(parsedDate.getTime())) {
+      setError('Please provide a valid observation date and time.')
+      return
+    }
+
     setSubmitting(true)
     try {
       const parsedPhotos = photosInput
@@ -141,16 +234,25 @@ export function ObservePage() {
         .map((p) => p.trim())
         .filter(Boolean)
 
+      const locationPayload = {}
+      if (placeName.trim()) {
+        locationPayload.placeName = placeName.trim()
+      }
+      if (parsedCoords) {
+        locationPayload.latitude = parsedCoords.lat
+        locationPayload.longitude = parsedCoords.lng
+      }
+
       const payload = {
         place: effectivePlace,
         title: title.trim() || `Observation at ${effectivePlace}`,
         city: city.trim() || effectivePlace,
         state: stateName.trim(),
-        location: placeName.trim() ? { placeName: placeName.trim() } : null,
+        location: Object.keys(locationPayload).length > 0 ? locationPayload : null,
         bortleScale: bortleScale ? Number(bortleScale) : null,
-        observedAt: new Date(observedAt).toISOString(),
-        sqm: sqm ? Number(sqm) : null,
-        limitingMagnitude: limitingMagnitude ? Number(limitingMagnitude) : null,
+        observedAt: parsedDate.toISOString(),
+        sqm: sqm.trim() !== '' ? Number(sqm) : null,
+        limitingMagnitude: limitingMagnitude.trim() !== '' ? Number(limitingMagnitude) : null,
         photos: parsedPhotos,
         cloudCover,
         equipment: equipment.trim(),
@@ -328,6 +430,76 @@ export function ObservePage() {
                 onChange={(e) => setObservedAt(e.target.value)}
                 className="mt-1.5 block w-full rounded-sm border border-line bg-bg px-3.5 py-2.5 text-sm text-ink focus:border-accent focus:outline-hidden focus:ring-1 focus:ring-accent"
               />
+            </div>
+          </div>
+
+          <div className="space-y-2 border-t border-line/40 pt-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-mono text-xs tracking-wide text-muted uppercase">
+                Geographic Coordinates (Optional — enables exact map pin)
+              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleFillCoordsFromCity}
+                  className="rounded-sm border border-line bg-surface-2 px-2.5 py-1 text-[11px] text-ink hover:bg-surface-2/80"
+                >
+                  Fill from City
+                </button>
+                <button
+                  type="button"
+                  onClick={handleUseCurrentGps}
+                  className="rounded-sm border border-line bg-surface-2 px-2.5 py-1 text-[11px] text-ink hover:bg-surface-2/80"
+                >
+                  Use Browser GPS
+                </button>
+              </div>
+            </div>
+
+            {geoNotice && (
+              <p className="font-mono text-xs text-amber-300">{geoNotice}</p>
+            )}
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div>
+                <label
+                  htmlFor="latitude"
+                  className="block font-mono text-xs tracking-wide text-muted uppercase"
+                >
+                  Latitude (°N)
+                </label>
+                <input
+                  id="latitude"
+                  type="number"
+                  step="any"
+                  min="-90"
+                  max="90"
+                  value={latitude}
+                  onChange={(e) => setLatitude(e.target.value)}
+                  placeholder="e.g. 12.9716"
+                  className="mt-1.5 block w-full rounded-sm border border-line bg-bg px-3.5 py-2.5 text-sm text-ink placeholder:text-muted/60 focus:border-accent focus:outline-hidden focus:ring-1 focus:ring-accent"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="longitude"
+                  className="block font-mono text-xs tracking-wide text-muted uppercase"
+                >
+                  Longitude (°E)
+                </label>
+                <input
+                  id="longitude"
+                  type="number"
+                  step="any"
+                  min="-180"
+                  max="180"
+                  value={longitude}
+                  onChange={(e) => setLongitude(e.target.value)}
+                  placeholder="e.g. 77.5946"
+                  className="mt-1.5 block w-full rounded-sm border border-line bg-bg px-3.5 py-2.5 text-sm text-ink placeholder:text-muted/60 focus:border-accent focus:outline-hidden focus:ring-1 focus:ring-accent"
+                />
+              </div>
             </div>
           </div>
         </div>

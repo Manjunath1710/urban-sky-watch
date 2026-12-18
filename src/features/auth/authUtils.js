@@ -22,6 +22,14 @@ export function formatAuthError(error) {
       return 'The sign-in popup was blocked by your browser. Please allow popups.'
     case 'auth/operation-not-allowed':
       return 'This sign-in provider is not enabled in your Firebase Console. Please enable Email/Password or Google provider under Authentication > Sign-in method.'
+    case 'auth/unauthorized-domain':
+      return 'This domain is not authorized for Google authentication in Firebase Console.'
+    case 'auth/account-exists-with-different-credential':
+      return 'An account already exists with the same email using a different sign-in method.'
+    case 'auth/too-many-requests':
+      return 'Too many authentication attempts. Please wait a moment and try again.'
+    case 'auth/network-request-failed':
+      return 'Network error communicating with Firebase Authentication. Check your connection and try again.'
     default:
       return error.message || 'An unexpected authentication error occurred.'
   }

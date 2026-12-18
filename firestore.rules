@@ -18,12 +18,9 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
-    // Admin authorization via Firebase Auth Custom Claims or project administrator
+    // Admin authorization strictly via Firebase Auth Custom Claims
     function isAdmin() {
-      return isSignedIn() && (
-        request.auth.token.admin == true ||
-        (request.auth.token.email is string && request.auth.token.email == 'smanjunath8149@gmail.com')
-      );
+      return isSignedIn() && request.auth.token.admin == true;
     }
 
     function incoming() {
@@ -50,7 +47,12 @@ service cloud.firestore {
         && (!('title' in data) || (data.title is string && data.title.size() <= 200))
         && (!('city' in data) || (data.city is string && data.city.size() <= 100))
         && (!('state' in data) || (data.state is string && data.state.size() <= 100))
-        && (!('location' in data) || data.location == null || data.location is map)
+        && (!('location' in data) || data.location == null || (
+          data.location is map
+          && (!('placeName' in data.location) || data.location.placeName == null || (data.location.placeName is string && data.location.placeName.size() <= 200))
+          && (!('latitude' in data.location) || data.location.latitude == null || (data.location.latitude is number && data.location.latitude >= -90 && data.location.latitude <= 90))
+          && (!('longitude' in data.location) || data.location.longitude == null || (data.location.longitude is number && data.location.longitude >= -180 && data.location.longitude <= 180))
+        ))
         && (!('bortleScale' in data) || data.bortleScale == null || (data.bortleScale is int && data.bortleScale >= 1 && data.bortleScale <= 9))
         && (!('cloudCover' in data) || data.cloudCover == null || (data.cloudCover is string && data.cloudCover.size() <= 100))
         && (!('equipment' in data) || data.equipment == null || (data.equipment is string && data.equipment.size() <= 200));
@@ -152,9 +154,8 @@ service cloud.firestore {
           && incoming().updatedAt is timestamp && incoming().updatedAt == request.time)
         ||
         // --- Branch B: Admin Moderation ---
-        // Allows administrators to moderate pending observation requests.
+        // Allows verified administrators (request.auth.token.admin == true) to moderate submissions.
         (isAdmin()
-          && (existing().authorId != request.auth.uid || (request.auth.token.email is string && request.auth.token.email == 'smanjunath8149@gmail.com'))
           && incoming().authorId == existing().authorId
           && incoming().createdAt == existing().createdAt
           && incoming().diff(existing()).affectedKeys().hasOnly([
